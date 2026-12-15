@@ -81,4 +81,4 @@ python3 -m unittest discover -s tests -v
 python3 scripts/validate_targets.py --input targets/subdomains.txt --output /tmp/validated-targets.txt
 ```
 
-The validation command intentionally fails while the sample target file contains only comments. Add at least one authorized target before running it.
+The scheduled workflow intentionally fails fast when the sample target file contains only comments or no valid hostnames. Add at least one authorized target before starting a scan. This prevents a green workflow run from being mistaken for a completed scan.
