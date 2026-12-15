@@ -46,6 +46,8 @@ jobs:
           set -euo pipefail
           python scripts/validate_targets.py \
             --input targets/subdomains.txt \
+            --scope targets/in_scope_domains.txt \
+            --max-targets 5000 \
             --output "${RUNNER_TEMP}/validated-targets.txt"
 
           if [[ ! -s "${RUNNER_TEMP}/validated-targets.txt" ]]; then
