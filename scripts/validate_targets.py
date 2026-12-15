@@ -215,7 +215,7 @@ def main() -> int:
 
     try:
         args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text("\\n".join(result.targets) + "\\n", encoding="utf-8")
+        args.output.write_text("\n".join(result.targets) + "\n", encoding="utf-8")
     except OSError as exc:
         print(f"ERROR: cannot write validated targets: {exc}", file=sys.stderr)
         return 2
