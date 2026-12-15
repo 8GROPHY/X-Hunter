@@ -1,0 +1,4 @@
+# Add one authorized hostname per line.
+# Example:
+# app.example.com
+# api.example.com
