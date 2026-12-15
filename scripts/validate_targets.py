@@ -80,6 +80,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", required=True, type=Path, help="Input subdomains file")
     parser.add_argument("--output", required=True, type=Path, help="Write validated targets here")
+    parser.add_argument(
+        "--allow-empty",
+        action="store_true",
+        help="Treat an empty/comment-only target file as a valid no-scan state",
+    )
     args = parser.parse_args()
 
     try:
@@ -94,18 +99,21 @@ def main() -> int:
         print(f"Rejected input: {len(errors)} invalid line(s). Fix the file before scanning.", file=sys.stderr)
         return 2
 
-    if not targets:
+    if not targets and not args.allow_empty:
         print("ERROR: no valid targets found in the input file", file=sys.stderr)
         return 2
 
     try:
         args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text("\n".join(targets) + "\n", encoding="utf-8")
+        args.output.write_text("\n".join(targets) + ("\n" if targets else ""), encoding="utf-8")
     except OSError as exc:
         print(f"ERROR: cannot write validated targets: {exc}", file=sys.stderr)
         return 2
 
-    print(f"Validated {len(targets)} unique hostname(s).")
+    if not targets:
+        print("No targets configured; scan will be skipped.")
+    else:
+        print(f"Validated {len(targets)} unique hostname(s).")
     return 0
 
 
