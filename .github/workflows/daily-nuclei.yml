@@ -4,13 +4,6 @@ on:
   schedule:
     - cron: "0 6 * * *"
   workflow_dispatch:
-  push:
-    branches:
-      - main
-    paths:
-      - "targets/subdomains.txt"
-      - "scripts/**"
-      - ".github/workflows/daily-nuclei.yml"
 
 permissions:
   contents: write
@@ -38,30 +31,50 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run project tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Validate target list
+        id: validate
+        shell: bash
+        run: |
+          set -euo pipefail
+          python scripts/validate_targets.py \
+            --input targets/subdomains.txt \
+            --output "${RUNNER_TEMP}/validated-targets.txt" \
+            --allow-empty
+
+          if [[ -s "${RUNNER_TEMP}/validated-targets.txt" ]]; then
+            echo "has_targets=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_targets=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::No authorized targets configured; skipping the Nuclei scan."
+          fi
+
       - name: Set up Go
+        if: steps.validate.outputs.has_targets == 'true'
         uses: actions/setup-go@v5
         with:
           go-version: stable
           cache: false
 
-      - name: Run project tests
-        run: python3 -m unittest discover -s tests -v
-
-      - name: Validate target list
-        run: >-
-          python3 scripts/validate_targets.py
-          --input targets/subdomains.txt
-          --output "${RUNNER_TEMP}/validated-targets.txt"
-
       - name: Install Nuclei
+        if: steps.validate.outputs.has_targets == 'true'
         run: |
           go install -v github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
       - name: Update Nuclei templates
+        if: steps.validate.outputs.has_targets == 'true'
         run: nuclei -update-templates -silent
 
       - name: Run latest new templates
+        if: steps.validate.outputs.has_targets == 'true'
         id: scan
         shell: bash
         run: |
@@ -87,7 +100,7 @@ jobs:
           set -e
 
           nuclei_version="$(nuclei -version 2>&1 | head -n 1 || true)"
-          python3 scripts/create_summary.py \
+          python scripts/create_summary.py \
             --targets "${RUNNER_TEMP}/validated-targets.txt" \
             --findings "$findings_file" \
             --nuclei-version "$nuclei_version" \
