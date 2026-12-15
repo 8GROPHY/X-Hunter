@@ -4,8 +4,10 @@ A small, extensible GitHub Actions project that runs **only the new Nuclei templ
 
 ## What it does
 
-1. Reads one hostname per line from `targets/subdomains.txt`.
-2. Validates and normalizes the target list (DNS hostnames only; no URLs, ports, paths, wildcards, or IP addresses).
+1. Reads HTTP(S) URLs or bare hostnames from `targets/subdomains.txt` (including httpx output).
+2. Extracts each URL origin and validates the hostname.
+3. Keeps only exact root domains and subdomains covered by `targets/in_scope_domains.txt`; all other hosts are excluded.
+4. Enforces a default maximum of 5,000 unique in-scope targets per run.
 3. Installs the latest Nuclei CLI and updates the community templates.
 4. Runs Nuclei with `-nt` and conservative default rate/concurrency limits.
 5. Saves one dated, compressed JSONL result file and a JSON summary under `results/`.
@@ -19,18 +21,27 @@ Scheduled workflows run from the default branch. Ensure the workflow and target 
 
 ## Add targets
 
-Edit `targets/subdomains.txt` and put one authorized subdomain/hostname per line:
+Edit `targets/in_scope_domains.txt` first and add only root domains that are explicitly authorized for testing:
 
 ```text
-# Example format (replace with targets you are authorized to test)
-app.example.com
-api.example.com
+# Root domains only; no schemes, paths, ports, or wildcards.
+example.com
+example.org
+```
+
+Then add URLs from httpx or bare hostnames to `targets/subdomains.txt`:
+
+```text
+https://app.example.com/
+https://api.example.com/status
 staging.example.org
 ```
 
-Blank lines and lines beginning with `#` are ignored. The validator rejects URL schemes, paths, ports, wildcard targets, IP addresses, and malformed hostnames. The scanner receives only the validated file.
+The validator strips URL paths and queries, preserves HTTP/HTTPS scheme and explicit port, deduplicates origins, and passes only hosts equal to an allowed root or ending at a DNS label boundary beneath that root. For example, `api.example.com` matches `example.com`, but `notexample.com` does not. Out-of-scope entries are excluded and reported. Malformed entries fail validation.
 
-**Authorization:** only add assets that you own or are explicitly authorized to assess under the relevant bug-bounty program rules. This project does not perform subdomain discovery; it scans only the exact entries in the input file.
+The default cap is 5,000 unique in-scope targets per run. Larger programs should be split into authorized batches rather than launching an unbounded scan.
+
+**Authorization:** only list domains that you own or are explicitly authorized to assess under the applicable bug-bounty program rules. The scope file is a technical guardrail, not proof of authorization. This project does not perform subdomain discovery.
 
 ## Results
 
@@ -78,7 +89,7 @@ Requires Python 3.10+:
 
 ```bash
 python3 -m unittest discover -s tests -v
-python3 scripts/validate_targets.py --input targets/subdomains.txt --output /tmp/validated-targets.txt
+python3 scripts/validate_targets.py --input targets/subdomains.txt --scope targets/in_scope_domains.txt --max-targets 5000 --output /tmp/validated-targets.txt
 ```
 
-The scheduled workflow intentionally fails fast when the sample target file contains only comments or no valid hostnames. Add at least one authorized target before starting a scan. This prevents a green workflow run from being mistaken for a completed scan.
+The scheduled workflow fails fast when no authorized scope roots or no matching targets are configured. Add authorized root domains to `targets/in_scope_domains.txt` before starting a scan.
