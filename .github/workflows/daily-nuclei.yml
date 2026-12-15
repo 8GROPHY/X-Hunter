@@ -1,0 +1,122 @@
+name: Daily Nuclei New Templates
+
+on:
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "targets/subdomains.txt"
+      - "scripts/**"
+      - ".github/workflows/daily-nuclei.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nuclei-new-templates-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  NUCLEI_RATE_LIMIT: "10"
+  NUCLEI_CONCURRENCY: "10"
+  NUCLEI_BULK_SIZE: "10"
+  NUCLEI_TIMEOUT: "8"
+  NUCLEI_RETRIES: "1"
+
+jobs:
+  scan:
+    name: Validate targets and scan new templates
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+
+      - name: Run project tests
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Validate target list
+        run: >-
+          python3 scripts/validate_targets.py
+          --input targets/subdomains.txt
+          --output "${RUNNER_TEMP}/validated-targets.txt"
+
+      - name: Install Nuclei
+        run: |
+          go install -v github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Update Nuclei templates
+        run: nuclei -update-templates -silent
+
+      - name: Run latest new templates
+        id: scan
+        shell: bash
+        run: |
+          set -euo pipefail
+          run_date="$(date -u +%F)"
+          result_dir="results/${run_date}"
+          mkdir -p "$result_dir"
+          findings_file="${result_dir}/findings.jsonl"
+
+          set +e
+          nuclei \
+            -list "${RUNNER_TEMP}/validated-targets.txt" \
+            -nt \
+            -jsonl \
+            -silent \
+            -output "$findings_file" \
+            -rate-limit "$NUCLEI_RATE_LIMIT" \
+            -concurrency "$NUCLEI_CONCURRENCY" \
+            -bulk-size "$NUCLEI_BULK_SIZE" \
+            -timeout "$NUCLEI_TIMEOUT" \
+            -retries "$NUCLEI_RETRIES"
+          scan_exit_code=$?
+          set -e
+
+          nuclei_version="$(nuclei -version 2>&1 | head -n 1 || true)"
+          python3 scripts/create_summary.py \
+            --targets "${RUNNER_TEMP}/validated-targets.txt" \
+            --findings "$findings_file" \
+            --nuclei-version "$nuclei_version" \
+            --scan-exit-code "$scan_exit_code" \
+            --output "${result_dir}/summary.json"
+
+          touch "$findings_file"
+          gzip -f "$findings_file"
+          echo "result_dir=${result_dir}" >> "$GITHUB_OUTPUT"
+          echo "scan_exit_code=${scan_exit_code}" >> "$GITHUB_OUTPUT"
+
+      - name: Commit scan results to this repository
+        if: always() && steps.scan.outputs.result_dir != ''
+        env:
+          RESULT_DIR: ${{ steps.scan.outputs.result_dir }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$RESULT_DIR"
+          if git diff --cached --quiet; then
+            echo "No result changes to commit."
+          else
+            git commit -m "chore(results): Nuclei scan $(date -u +%F)"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
+
+      - name: Report scanner exit status
+        if: steps.scan.outputs.scan_exit_code != '' && steps.scan.outputs.scan_exit_code != '0'
+        run: |
+          echo "Nuclei exited with status ${{ steps.scan.outputs.scan_exit_code }}. Results were saved when available."
+          exit 1
