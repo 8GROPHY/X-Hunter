@@ -1,0 +1,1 @@
+# Add one authorized root domain per line.\n# Example only (replace with domains approved for your program):\n# example.com\n
