@@ -71,20 +71,20 @@ class ScopeTests(unittest.TestCase):
     def test_load_scope_requires_at_least_one_root(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             scope_file = Path(temp_dir) / "scope.txt"
-            scope_file.write_text("# add authorized roots here\\n", encoding="utf-8")
+            scope_file.write_text("# add authorized roots here\n", encoding="utf-8")
             with self.assertRaises(RuntimeError):
                 load_scope(scope_file)
 
     def test_load_scope_normalizes_domains(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             scope_file = Path(temp_dir) / "scope.txt"
-            scope_file.write_text("Example.COM.\\nexample.com\\n", encoding="utf-8")
+            scope_file.write_text("Example.COM.\nexample.com\n", encoding="utf-8")
             self.assertEqual(load_scope(scope_file), {"example.com"})
 
     def test_load_scope_rejects_url_entries(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             scope_file = Path(temp_dir) / "scope.txt"
-            scope_file.write_text("https://example.com\\n", encoding="utf-8")
+            scope_file.write_text("https://example.com\n", encoding="utf-8")
             with self.assertRaises(RuntimeError):
                 load_scope(scope_file)
 
@@ -92,10 +92,10 @@ class ScopeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             source = Path(temp_dir) / "targets.txt"
             source.write_text(
-                "https://api.example.com/health\\n"
-                "https://api.example.com/status\\n"
-                "https://other.com\\n"
-                "dev.example.com\\n",
+                "https://api.example.com/health\n"
+                "https://api.example.com/status\n"
+                "https://other.com\n"
+                "dev.example.com\n",
                 encoding="utf-8",
             )
             result = load_targets(source, {"example.com"})
@@ -106,7 +106,7 @@ class ScopeTests(unittest.TestCase):
     def test_rejects_malformed_lines(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             source = Path(temp_dir) / "targets.txt"
-            source.write_text("good.example.com\\nftp://bad.example.com\\n", encoding="utf-8")
+            source.write_text("good.example.com\nftp://bad.example.com\n", encoding="utf-8")
             result = load_targets(source, {"example.com"})
         self.assertEqual(result.targets, ["good.example.com"])
         self.assertEqual(result.invalid_count, 1)
@@ -115,7 +115,7 @@ class ScopeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             source = Path(temp_dir) / "targets.txt"
             source.write_text(
-                "a.example.com\\nb.example.com\\nc.example.com\\n",
+                "a.example.com\nb.example.com\nc.example.com\n",
                 encoding="utf-8",
             )
             result = load_targets(source, {"example.com"}, max_targets=2)
