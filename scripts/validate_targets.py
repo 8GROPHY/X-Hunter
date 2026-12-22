@@ -136,16 +136,6 @@ def main() -> int:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
 
-    print(f"Validated {len(result.targets)} unique target(s) from the complete input list.")
-    if result.invalid_count:
-        for error in result.invalid_samples:
-            print(f"ERROR: {error}", file=sys.stderr)
-        print(
-            f"Rejected input: {result.invalid_count} malformed line(s). "
-            f"Showing at most {_SAMPLE_LIMIT} examples.",
-            file=sys.stderr,
-        )
-        return 2
     if result.exceeded_limit:
         print(
             f"ERROR: more than {args.max_targets} unique targets. "
@@ -164,6 +154,15 @@ def main() -> int:
         print(f"ERROR: cannot write validated targets: {exc}", file=sys.stderr)
         return 2
 
+    print(f"Validated {len(result.targets)} unique target(s) from the complete input list.")
+    if result.invalid_count:
+        for error in result.invalid_samples:
+            print(f"WARNING: skipped {error}", file=sys.stderr)
+        print(
+            f"Skipped {result.invalid_count} malformed line(s); "
+            f"showing at most {_SAMPLE_LIMIT} examples. Valid targets will still be scanned.",
+            file=sys.stderr,
+        )
     print(f"Wrote {len(result.targets)} target(s) to {args.output}.")
     return 0
 
