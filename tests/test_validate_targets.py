@@ -3,8 +3,9 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from scripts.validate_targets import load_targets, normalize_hostname, parse_target
+from scripts.validate_targets import load_targets, main, normalize_hostname, parse_target
 
 
 class NormalizeHostnameTests(unittest.TestCase):
@@ -75,13 +76,30 @@ class TargetListTests(unittest.TestCase):
             result = load_targets(source)
         self.assertEqual(result.targets, ["api.example.com"])
 
-    def test_rejects_malformed_lines(self) -> None:
+    def test_tracks_malformed_lines_without_dropping_valid_targets(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             source = Path(temp_dir) / "targets.txt"
-            source.write_text("good.example.com\nftp://bad.example.com/file\n", encoding="utf-8")
+            source.write_text(
+                "good.example.com\nftp://bad.example.com/file\nanother.example.net\n",
+                encoding="utf-8",
+            )
             result = load_targets(source)
-        self.assertEqual(result.targets, ["good.example.com"])
+        self.assertEqual(result.targets, ["good.example.com", "another.example.net"])
         self.assertEqual(result.invalid_count, 1)
+
+    def test_cli_writes_valid_targets_and_succeeds_when_some_lines_are_invalid(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source = Path(temp_dir) / "targets.txt"
+            output = Path(temp_dir) / "validated.txt"
+            source.write_text(
+                "good.example.com\nftp://bad.example.com/file\nanother.example.net\n",
+                encoding="utf-8",
+            )
+            with patch("sys.argv", ["validate_targets.py", "--input", str(source), "--output", str(output)]):
+                exit_code = main()
+            self.assertEqual(exit_code, 0)
+            self.assertEqual(output.read_text(encoding="utf-8").splitlines(),
+                             ["good.example.com", "another.example.net"])
 
     def test_target_limit_is_optional(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
