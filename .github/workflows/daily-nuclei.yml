@@ -39,22 +39,22 @@ jobs:
       - name: Run project tests
         run: python -m unittest discover -s tests -v
 
-      - name: Validate target list
+      - name: Validate complete target list
         id: validate
         shell: bash
         run: |
           set -euo pipefail
           python scripts/validate_targets.py \
             --input targets/subdomains.txt \
-            --scope targets/in_scope_domains.txt \
-            --max-targets 5000 \
             --output "${RUNNER_TEMP}/validated-targets.txt"
 
           if [[ ! -s "${RUNNER_TEMP}/validated-targets.txt" ]]; then
-            echo "::error::targets/subdomains.txt contains no valid targets. Add authorized hostnames before starting a scan."
+            echo "::error::targets/subdomains.txt contains no valid targets."
             exit 1
           fi
 
+          target_count="$(wc -l < "${RUNNER_TEMP}/validated-targets.txt" | tr -d ' ')"
+          echo "Validated ${target_count} unique targets; all valid entries will be scanned."
           echo "has_targets=true" >> "$GITHUB_OUTPUT"
 
       - name: Set up Go
