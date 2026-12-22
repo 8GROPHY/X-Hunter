@@ -4,13 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from scripts.validate_targets import (
-    is_in_scope,
-    load_scope,
-    load_targets,
-    normalize_hostname,
-    parse_target,
-)
+from scripts.validate_targets import load_targets, normalize_hostname, parse_target
 
 
 class NormalizeHostnameTests(unittest.TestCase):
@@ -20,7 +14,7 @@ class NormalizeHostnameTests(unittest.TestCase):
     def test_accepts_subdomains(self) -> None:
         self.assertEqual(normalize_hostname("a.b.example.co.uk"), "a.b.example.co.uk")
 
-    def test_rejects_url_as_scope_hostname(self) -> None:
+    def test_rejects_url_as_bare_hostname(self) -> None:
         with self.assertRaises(ValueError):
             normalize_hostname("https://example.com")
 
@@ -60,66 +54,43 @@ class ParseTargetTests(unittest.TestCase):
             parse_target("https://user:secret@example.com")
 
 
-class ScopeTests(unittest.TestCase):
-    def test_scope_matches_root_and_subdomains_only(self) -> None:
-        scope = {"example.com"}
-        self.assertTrue(is_in_scope("example.com", scope))
-        self.assertTrue(is_in_scope("api.dev.example.com", scope))
-        self.assertFalse(is_in_scope("notexample.com", scope))
-        self.assertFalse(is_in_scope("example.org", scope))
-
-    def test_load_scope_requires_at_least_one_root(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            scope_file = Path(temp_dir) / "scope.txt"
-            scope_file.write_text("# add authorized roots here\n", encoding="utf-8")
-            with self.assertRaises(RuntimeError):
-                load_scope(scope_file)
-
-    def test_load_scope_normalizes_domains(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            scope_file = Path(temp_dir) / "scope.txt"
-            scope_file.write_text("Example.COM.\nexample.com\n", encoding="utf-8")
-            self.assertEqual(load_scope(scope_file), {"example.com"})
-
-    def test_load_scope_rejects_url_entries(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            scope_file = Path(temp_dir) / "scope.txt"
-            scope_file.write_text("https://example.com\n", encoding="utf-8")
-            with self.assertRaises(RuntimeError):
-                load_scope(scope_file)
-
-    def test_filters_out_of_scope_and_deduplicates(self) -> None:
+class TargetListTests(unittest.TestCase):
+    def test_keeps_all_valid_domains_without_scope_file(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             source = Path(temp_dir) / "targets.txt"
             source.write_text(
                 "https://api.example.com/health\n"
                 "https://api.example.com/status\n"
-                "https://other.com\n"
-                "dev.example.com\n",
+                "dev.other-program.net\n",
                 encoding="utf-8",
             )
-            result = load_targets(source, {"example.com"})
-        self.assertEqual(result.targets, ["https://api.example.com", "dev.example.com"])
-        self.assertEqual(result.out_of_scope_count, 1)
+            result = load_targets(source)
+        self.assertEqual(result.targets, ["https://api.example.com", "dev.other-program.net"])
         self.assertEqual(result.invalid_count, 0)
+
+    def test_deduplicates_normalized_targets(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source = Path(temp_dir) / "targets.txt"
+            source.write_text("API.example.com\napi.example.com.\n", encoding="utf-8")
+            result = load_targets(source)
+        self.assertEqual(result.targets, ["api.example.com"])
 
     def test_rejects_malformed_lines(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             source = Path(temp_dir) / "targets.txt"
-            source.write_text("good.example.com\nftp://bad.example.com\n", encoding="utf-8")
-            result = load_targets(source, {"example.com"})
+            source.write_text("good.example.com\nftp://bad.example.com/file\n", encoding="utf-8")
+            result = load_targets(source)
         self.assertEqual(result.targets, ["good.example.com"])
         self.assertEqual(result.invalid_count, 1)
 
-    def test_enforces_target_limit(self) -> None:
+    def test_target_limit_is_optional(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             source = Path(temp_dir) / "targets.txt"
-            source.write_text(
-                "a.example.com\nb.example.com\nc.example.com\n",
-                encoding="utf-8",
-            )
-            result = load_targets(source, {"example.com"}, max_targets=2)
-        self.assertTrue(result.exceeded_limit)
+            source.write_text("a.example.com\nb.example.com\nc.example.com\n", encoding="utf-8")
+            unlimited = load_targets(source)
+            limited = load_targets(source, max_targets=2)
+        self.assertEqual(len(unlimited.targets), 3)
+        self.assertTrue(limited.exceeded_limit)
 
 
 if __name__ == "__main__":
