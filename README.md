@@ -1,47 +1,45 @@
 # Nuclei New Templates — Daily Subdomain Scan
 
-A small, extensible GitHub Actions project that runs **only the new Nuclei templates added in the latest nuclei-templates release** against an explicit list of subdomains.
+A GitHub Actions project that runs **only the new Nuclei templates added in the latest nuclei-templates release** against every valid target listed in `targets/subdomains.txt`.
 
 ## What it does
 
 1. Reads HTTP(S) URLs or bare hostnames from `targets/subdomains.txt` (including httpx output).
-2. Extracts each URL origin and validates the hostname.
-3. Keeps only exact root domains and subdomains covered by `targets/in_scope_domains.txt`; all other hosts are excluded.
-4. Enforces a default maximum of 5,000 unique in-scope targets per run.
-3. Installs the latest Nuclei CLI and updates the community templates.
-4. Runs Nuclei with `-nt` and conservative default rate/concurrency limits.
-5. Saves one dated, compressed JSONL result file and a JSON summary under `results/`.
-6. Commits the results back to the same repository.
+2. Validates and normalizes every entry, reduces URLs to their origin, and deduplicates identical targets.
+3. Does not require a separate scope file and does not filter targets by root domain. Every valid entry in the supplied list is included in the scan.
+4. Installs the latest Nuclei CLI and updates the community templates.
+5. Runs Nuclei with `-nt` and conservative default rate/concurrency limits.
+6. Saves one dated, compressed JSONL result file and a JSON summary under `results/`.
+7. Commits the results back to the same repository.
+
+## Target list and authorization
+
+Put the complete list of subdomains/URLs you want scanned in `targets/subdomains.txt`, one entry per line. The workflow scans **all valid unique entries in that file**, including entries belonging to different root domains. There is no `targets/in_scope_domains.txt` dependency and no default 5,000-target cap.
+
+Example:
+
+```text
+https://app.example.com/
+https://api.example.net/status
+staging.example.org
+```
+
+The validator:
+- accepts HTTP and HTTPS URLs or bare DNS hostnames;
+- strips URL paths and query strings while preserving scheme and explicit port;
+- normalizes hostname case and trailing dots;
+- deduplicates identical normalized origins;
+- rejects malformed entries and reports up to 10 examples.
+
+Only place assets that you own or are explicitly authorized to assess under the applicable bug-bounty program rules in the input list. Removing the root-domain allowlist means the input file itself is the operator-maintained authorization boundary; it does not make arbitrary discovered hosts authorized.
+
+The full list is scanned without an arbitrary target-count cap. For very large lists, adjust Nuclei rate/concurrency settings responsibly and consider the workflow's 90-minute job timeout.
 
 ## Schedule
 
 The workflow runs every day at **06:00 UTC** (`0 6 * * *`). It can also be started manually from **Actions → Daily Nuclei New Templates → Run workflow**.
 
 Scheduled workflows run from the default branch. Ensure the workflow and target list are committed to `main`. GitHub may delay scheduled workflow starts during periods of high load.
-
-## Add targets
-
-Edit `targets/in_scope_domains.txt` first and add only root domains that are explicitly authorized for testing:
-
-```text
-# Root domains only; no schemes, paths, ports, or wildcards.
-example.com
-example.org
-```
-
-Then add URLs from httpx or bare hostnames to `targets/subdomains.txt`:
-
-```text
-https://app.example.com/
-https://api.example.com/status
-staging.example.org
-```
-
-The validator strips URL paths and queries, preserves HTTP/HTTPS scheme and explicit port, deduplicates origins, and passes only hosts equal to an allowed root or ending at a DNS label boundary beneath that root. For example, `api.example.com` matches `example.com`, but `notexample.com` does not. Out-of-scope entries are excluded and reported. Malformed entries fail validation.
-
-The default cap is 5,000 unique in-scope targets per run. Larger programs should be split into authorized batches rather than launching an unbounded scan.
-
-**Authorization:** only list domains that you own or are explicitly authorized to assess under the applicable bug-bounty program rules. The scope file is a technical guardrail, not proof of authorization. This project does not perform subdomain discovery.
 
 ## Results
 
@@ -53,21 +51,17 @@ results/YYYY-MM-DD/
 └── summary.json
 ```
 
-`findings.jsonl.gz` contains Nuclei JSONL findings, compressed to reduce repository growth. `summary.json` records the UTC run time, target count, finding count, Nuclei version, and scan exit code. Download and inspect the JSONL file with:
+`findings.jsonl.gz` contains Nuclei JSONL findings, compressed to reduce repository growth. `summary.json` records the UTC run time, target count, finding count, Nuclei version, and scan exit code. Inspect the JSONL file with:
 
 ```bash
 gzip -dc results/YYYY-MM-DD/findings.jsonl.gz
 ```
 
-Results are committed to the same branch that triggered the workflow. The repository therefore needs to allow GitHub Actions to write repository contents:
-
-**Settings → Actions → General → Workflow permissions → Read and write permissions**.
-
-The workflow also declares `permissions: contents: write`. No personal access token or other secret is required.
+Results are committed to the same branch that triggered the workflow. Enable **Settings → Actions → General → Workflow permissions → Read and write permissions**. The workflow also declares `permissions: contents: write`.
 
 ## Configuration
 
-Defaults are intentionally conservative and can be tuned in `.github/workflows/daily-nuclei.yml`:
+Defaults can be tuned in `.github/workflows/daily-nuclei.yml`:
 
 | Variable | Default | Purpose |
 |---|---:|---|
@@ -77,11 +71,7 @@ Defaults are intentionally conservative and can be tuned in `.github/workflows/d
 | `NUCLEI_TIMEOUT` | `8` | Per-request timeout in seconds |
 | `NUCLEI_RETRIES` | `1` | Retries for failed requests |
 
-The workflow updates Nuclei templates before scanning. Nuclei's `-nt` option runs only templates added in the latest nuclei-templates release; it does **not** mean templates added since the previous daily run. If no new templates are present in the latest release, a run may produce no findings.
-
-## Extending the project
-
-Target validation, result metadata generation, tests, and workflow orchestration are separate so future stages can be added without rewriting the scan workflow. Possible additions include notifications, deduplication across days, severity dashboards, multiple target groups, custom templates, and moving long-term result storage to object storage or releases if Git history becomes too large.
+Nuclei's `-nt` option runs only templates added in the latest nuclei-templates release; it does **not** mean templates added since the previous daily run. If no new templates are present in the latest release, a run may produce no findings.
 
 ## Local validation
 
@@ -89,7 +79,5 @@ Requires Python 3.10+:
 
 ```bash
 python3 -m unittest discover -s tests -v
-python3 scripts/validate_targets.py --input targets/subdomains.txt --scope targets/in_scope_domains.txt --max-targets 5000 --output /tmp/validated-targets.txt
+python3 scripts/validate_targets.py --input targets/subdomains.txt --output /tmp/validated-targets.txt
 ```
-
-The scheduled workflow fails fast when no authorized scope roots or no matching targets are configured. Add authorized root domains to `targets/in_scope_domains.txt` before starting a scan.

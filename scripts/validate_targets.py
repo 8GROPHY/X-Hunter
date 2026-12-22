@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Normalize httpx URLs/hostnames and restrict targets to an explicit scope."""
+"""Normalize and validate every HTTP(S) URL or DNS hostname in the input list."""
 
 from __future__ import annotations
 
@@ -24,13 +24,12 @@ def normalize_hostname(value: str) -> str:
         raise ValueError("expected a hostname only")
     if any(char.isspace() for char in raw):
         raise ValueError("whitespace is not allowed inside a hostname")
-    if raw.startswith("*.") or "*" in raw:
+    if "*" in raw:
         raise ValueError("wildcard hostnames are not allowed")
 
     hostname = raw.rstrip(".").lower()
     if not hostname or len(hostname) > 253:
         raise ValueError("hostname length is invalid")
-
     try:
         ipaddress.ip_address(hostname)
     except ValueError:
@@ -58,7 +57,6 @@ def parse_target(value: str) -> tuple[str, str]:
     raw = value.strip()
     if not raw:
         raise ValueError("empty target")
-
     if "://" not in raw:
         hostname = normalize_hostname(raw)
         return hostname, hostname
@@ -81,59 +79,21 @@ def parse_target(value: str) -> tuple[str, str]:
     return f"{scheme}://{authority}", hostname
 
 
-def load_scope(scope_path: Path) -> set[str]:
-    """Load exact root domains from an explicit scope file."""
-    domains: set[str] = set()
-    try:
-        lines = scope_path.read_text(encoding="utf-8").splitlines()
-    except OSError as exc:
-        raise RuntimeError(f"cannot read scope file {scope_path}: {exc}") from exc
-
-    for line_number, line in enumerate(lines, start=1):
-        candidate = line.strip()
-        if not candidate or candidate.startswith("#"):
-            continue
-        try:
-            domains.add(normalize_hostname(candidate))
-        except ValueError as exc:
-            raise RuntimeError(f"invalid scope entry on line {line_number}: {exc}") from exc
-
-    if not domains:
-        raise RuntimeError(
-            f"{scope_path} has no scope domains. Add only root domains explicitly authorized for testing."
-        )
-    return domains
-
-
-def is_in_scope(hostname: str, scope_domains: set[str]) -> bool:
-    """Match an exact root domain or a true DNS subdomain boundary."""
-    return any(hostname == domain or hostname.endswith("." + domain) for domain in scope_domains)
-
-
 @dataclass
 class TargetLoadResult:
     targets: list[str] = field(default_factory=list)
     invalid_count: int = 0
     invalid_samples: list[str] = field(default_factory=list)
-    out_of_scope_count: int = 0
-    out_of_scope_samples: list[str] = field(default_factory=list)
     exceeded_limit: bool = False
 
 
-def load_targets(
-    input_path: Path,
-    scope_domains: set[str],
-    max_targets: int = 5000,
-) -> TargetLoadResult:
-    """Normalize input, discard out-of-scope hosts and enforce a target cap."""
-    if not scope_domains:
-        raise RuntimeError("scope domain list is empty")
-    if max_targets < 1:
+def load_targets(input_path: Path, max_targets: int | None = None) -> TargetLoadResult:
+    """Validate and deduplicate every input target; no scope-file filtering."""
+    if max_targets is not None and max_targets < 1:
         raise RuntimeError("max_targets must be greater than zero")
 
     result = TargetLoadResult()
     seen: set[str] = set()
-
     try:
         lines = input_path.read_text(encoding="utf-8").splitlines()
     except OSError as exc:
@@ -143,56 +103,40 @@ def load_targets(
         candidate = line.strip()
         if not candidate or candidate.startswith("#"):
             continue
-
         try:
-            target, hostname = parse_target(candidate)
+            target, _hostname = parse_target(candidate)
         except ValueError as exc:
             result.invalid_count += 1
             if len(result.invalid_samples) < _SAMPLE_LIMIT:
                 result.invalid_samples.append(f"line {line_number}: {exc}: {candidate[:180]!r}")
             continue
-
-        if not is_in_scope(hostname, scope_domains):
-            result.out_of_scope_count += 1
-            if len(result.out_of_scope_samples) < _SAMPLE_LIMIT:
-                result.out_of_scope_samples.append(hostname)
-            continue
-
         if target in seen:
             continue
-        if len(seen) >= max_targets:
+        if max_targets is not None and len(seen) >= max_targets:
             result.exceeded_limit = True
             break
-
         seen.add(target)
         result.targets.append(target)
-
     return result
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", required=True, type=Path, help="Input httpx URL/hostname list")
-    parser.add_argument("--scope", required=True, type=Path, help="Explicit root-domain allowlist")
-    parser.add_argument("--output", required=True, type=Path, help="Write validated in-scope targets here")
-    parser.add_argument("--max-targets", type=int, default=5000, help="Maximum unique targets per run")
+    parser.add_argument("--output", required=True, type=Path, help="Write validated targets here")
+    parser.add_argument(
+        "--max-targets", type=int, default=None,
+        help="Optional maximum unique targets (unlimited when omitted)",
+    )
     args = parser.parse_args()
 
     try:
-        scope_domains = load_scope(args.scope)
-        result = load_targets(args.input, scope_domains, args.max_targets)
+        result = load_targets(args.input, args.max_targets)
     except RuntimeError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
 
-    print(f"Loaded {len(scope_domains)} authorized scope root(s).")
-    print(f"Matched {len(result.targets)} unique in-scope target(s).")
-    if result.out_of_scope_count:
-        print(
-            f"Excluded {result.out_of_scope_count} out-of-scope input line(s); "
-            f"examples: {', '.join(result.out_of_scope_samples)}",
-            file=sys.stderr,
-        )
+    print(f"Validated {len(result.targets)} unique target(s) from the complete input list.")
     if result.invalid_count:
         for error in result.invalid_samples:
             print(f"ERROR: {error}", file=sys.stderr)
@@ -204,13 +148,13 @@ def main() -> int:
         return 2
     if result.exceeded_limit:
         print(
-            f"ERROR: more than {args.max_targets} unique in-scope targets. "
-            "Split the list into smaller authorized batches or deliberately adjust --max-targets.",
+            f"ERROR: more than {args.max_targets} unique targets. "
+            "Remove the cap or deliberately increase --max-targets.",
             file=sys.stderr,
         )
         return 2
     if not result.targets:
-        print("ERROR: no targets matched the explicit scope allowlist.", file=sys.stderr)
+        print("ERROR: input file contains no valid targets.", file=sys.stderr)
         return 2
 
     try:
@@ -220,7 +164,7 @@ def main() -> int:
         print(f"ERROR: cannot write validated targets: {exc}", file=sys.stderr)
         return 2
 
-    print(f"Wrote {len(result.targets)} in-scope target(s) to {args.output}.")
+    print(f"Wrote {len(result.targets)} target(s) to {args.output}.")
     return 0
 
 
