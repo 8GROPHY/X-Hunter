@@ -5,16 +5,17 @@ A GitHub Actions project that runs **only the new Nuclei templates added in the 
 ## What it does
 
 1. Reads HTTP(S) URLs or bare hostnames from `targets/subdomains.txt` (including httpx output).
-2. Validates and normalizes every entry, reduces URLs to their origin, and deduplicates identical targets.
-3. Does not require a separate scope file and does not filter targets by root domain. Every valid entry in the supplied list is included in the scan.
-4. Installs the latest Nuclei CLI and updates the community templates.
-5. Runs Nuclei with `-nt` and conservative default rate/concurrency limits.
-6. Saves one dated, compressed JSONL result file and a JSON summary under `results/`.
-7. Commits the results back to the same repository.
+2. Validates and normalizes entries, reduces URLs to their origin, and deduplicates identical targets.
+3. Skips malformed input lines with warnings instead of aborting the complete scan; all remaining valid unique targets are passed to Nuclei.
+4. Does not require a separate scope file and does not filter targets by root domain.
+5. Installs the latest Nuclei CLI and updates the community templates.
+6. Runs Nuclei with `-nt` and conservative default rate/concurrency limits.
+7. Saves one dated, compressed JSONL result file and a JSON summary under `results/`.
+8. Commits the results back to the same repository.
 
 ## Target list and authorization
 
-Put the complete list of subdomains/URLs you want scanned in `targets/subdomains.txt`, one entry per line. The workflow scans **all valid unique entries in that file**, including entries belonging to different root domains. There is no `targets/in_scope_domains.txt` dependency and no default 5,000-target cap.
+Put the complete list of subdomains/URLs you want scanned in `targets/subdomains.txt`, one entry per line. The workflow scans **all valid unique entries in that file**, including entries belonging to different root domains. Malformed entries are reported and skipped; they do not prevent valid entries from being scanned. There is no `targets/in_scope_domains.txt` dependency and no default 5,000-target cap.
 
 Example:
 
@@ -29,7 +30,7 @@ The validator:
 - strips URL paths and query strings while preserving scheme and explicit port;
 - normalizes hostname case and trailing dots;
 - deduplicates identical normalized origins;
-- rejects malformed entries and reports up to 10 examples.
+- skips malformed lines and reports up to 10 examples.
 
 Only place assets that you own or are explicitly authorized to assess under the applicable bug-bounty program rules in the input list. Removing the root-domain allowlist means the input file itself is the operator-maintained authorization boundary; it does not make arbitrary discovered hosts authorized.
 
