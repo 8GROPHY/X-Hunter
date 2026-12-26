@@ -1,0 +1,10 @@
+{
+  "scan_time_utc": "2026-12-26T12:41:35+00:00",
+  "scanner": "ProjectDiscovery Nuclei",
+  "mode": "new-templates-latest-release",
+  "nuclei_version": "WARNING: sonic/ast only supports (go1.17~1.26 and amd64 CPU) or (go1.20~1.26 and arm64 CPU), but your environment is not suitable and will fallback to encoding/json",
+  "target_count": 416320,
+  "finding_count": 0,
+  "scan_exit_code": 1,
+  "findings_file": "findings.jsonl.gz"
+}
